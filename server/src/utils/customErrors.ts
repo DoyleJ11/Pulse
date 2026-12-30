@@ -1,19 +1,33 @@
 export class CustomError extends Error {
-  constructor(
-    message: string,
-    public status: number = 500,
-  ) {
+  readonly #status: number;
+
+  constructor(message: string, status = 500) {
     super(message);
+    this.#status = status;
+  }
+
+  get status() {
+    return this.#status;
+  }
+
+  toResponse() {
+    return { status: this.status, message: this.message || "Internal server error" };
   }
 }
 
 export class RoomError extends CustomError {
-  public roomCode?: string;
-  public action?: string;
-  constructor(message: string, roomCode?: string, action?: string) {
-    super(message, 404);
+  constructor(
+    message: string,
+    readonly roomCode?: string,
+    readonly action?: string,
+    status = 404,
+  ) {
+    super(message, status);
     this.name = "RoomError";
-    this.roomCode = roomCode;
-    this.action = action;
+  }
+
+  override toResponse() {
+    // Only the operation belongs in the response. Keep diagnostic context local.
+    return { ...super.toResponse(), action: this.action };
   }
 }

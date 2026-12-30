@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { type Role } from "../types/sharedTypes";
+import { roomSessionStorage } from "./tokenStore";
 
 interface AuthState {
   name: string;
@@ -31,7 +32,7 @@ const useAuthStore = create<AuthState>()(
     }),
     {
       name: "auth-storage",
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => roomSessionStorage("auth-storage")),
       partialize: (state) => ({
         name: state.name,
         role: state.role,

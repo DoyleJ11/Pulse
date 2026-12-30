@@ -1,4 +1,4 @@
-import { Loader2, Pause, Play } from "lucide-react";
+import { Loader2, Pause, Play, VolumeX } from "lucide-react";
 import { useAudioPlayer } from "../../hooks/useAudioPlayer";
 
 interface PreviewAlbumArtProps {
@@ -32,32 +32,39 @@ export function PreviewAlbumArt({
         className={`h-full w-full object-cover ${imageClassName}`}
       />
 
-      <button
-        className={`absolute inset-0 flex items-center justify-center bg-black/35 transition-opacity disabled:cursor-not-allowed disabled:opacity-0 ${
-          showOverlayByDefault
-            ? "opacity-100 hover:bg-black/50"
-            : "opacity-0 hover:opacity-100 group-hover:opacity-100"
-        }`}
-        disabled={!previewUrl}
-        onClick={() => previewUrl && toggle(songId, previewUrl)}
-        aria-label={isThisPlaying ? "Pause preview" : "Play preview"}
-      >
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white transition-transform group-hover:scale-110">
-          {isThisLoading ? (
-            <Loader2 className="h-4 w-4 animate-spin text-black" />
-          ) : isThisPlaying ? (
-            <Pause
-              className="h-4 w-4 fill-black text-black"
-              strokeWidth={0}
-            />
-          ) : (
-            <Play
-              className="ml-0.5 h-4 w-4 fill-black text-black"
-              strokeWidth={0}
-            />
-          )}
+      {!previewUrl ? (
+        <span className="absolute inset-0 flex items-center justify-center bg-black/60 text-white" title="Preview unavailable">
+          <VolumeX aria-hidden="true" size={22} />
+          <span className="sr-only">Preview unavailable</span>
         </span>
-      </button>
+      ) : (
+        <button
+          type="button"
+          className={`absolute inset-0 flex items-center justify-center bg-black/35 cursor-pointer transition-opacity ${
+            showOverlayByDefault || isThisPlaying || isThisLoading
+              ? "opacity-100 hover:bg-black/50"
+              : "opacity-0 hover:opacity-100 group-hover:opacity-100 pointer-coarse:enabled:opacity-100 focus-visible:opacity-100"
+          }`}
+          onClick={() => toggle(songId, previewUrl)}
+          aria-label={isThisPlaying ? "Pause preview" : "Play preview"}
+        >
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white transition-transform group-hover:scale-110">
+            {isThisLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin text-black" />
+            ) : isThisPlaying ? (
+              <Pause
+                className="h-4 w-4 fill-black text-black"
+                strokeWidth={0}
+              />
+            ) : (
+              <Play
+                className="ml-0.5 h-4 w-4 fill-black text-black"
+                strokeWidth={0}
+              />
+            )}
+          </span>
+        </button>
+      )}
     </div>
   );
 }

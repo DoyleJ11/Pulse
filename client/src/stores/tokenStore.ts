@@ -24,4 +24,14 @@ const useTokenStore = create<TokenState>()(
   ),
 );
 
-export { useTokenStore };
+// Keep the roster and identity in the same tab as their token. A tab that
+// already had a session before this update can still recover on refresh.
+function roomSessionStorage(key: string) {
+  if (useTokenStore.getState().token && sessionStorage.getItem(key) === null) {
+    const previous = localStorage.getItem(key);
+    if (previous) sessionStorage.setItem(key, previous);
+  }
+  return sessionStorage;
+}
+
+export { useTokenStore, roomSessionStorage };

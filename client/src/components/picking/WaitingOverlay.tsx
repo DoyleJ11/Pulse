@@ -2,9 +2,9 @@ import { Lock } from "lucide-react";
 
 export function WaitingOverlay() {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
       <div
-        className="bg-bg-card border-border-heavy rounded-3xl px-12 py-10 text-center"
+        className="bg-bg-card border-border-heavy rounded-3xl p-6 sm:px-12 sm:py-10 text-center"
         style={{ borderWidth: "var(--border-weight-heavy)" }}
       >
         <div className="flex justify-center mb-4">

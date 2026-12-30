@@ -1,11 +1,11 @@
-import { searchSong } from "../../services/api";
+import { handleSessionError } from "../../utils/leaveRoom";
+import { ApiError, searchSong, type DeezerSong } from "../../services/api";
 import { useDebounce } from "../../hooks/useDebounce";
-import { type DeezerSong } from "../../services/api";
 import { type SongSelection } from "../../types/sharedTypes";
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { SearchResult } from "./SearchResult";
-import { useToastStore } from "../../stores/toastStore";
+import { useTokenStore } from "../../stores/tokenStore";
 
 interface SearchContainerProps {
   onAddSong: (song: SongSelection) => void;
@@ -16,23 +16,28 @@ export function SearchContainer({
   onAddSong,
   isLockedIn,
 }: SearchContainerProps) {
-  const [results, setResults] = useState<DeezerSong[]>([]);
+  const [results, setResults] = useState<DeezerSong[] | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
-  const addError = useToastStore((state) => state.addError);
-  const debouncedQuery = useDebounce(query, 300);
+  const token = useTokenStore((state) => state.token);
+  const term = query.trim();
+  const debouncedQuery = useDebounce(term, 300);
+  const tooLong = term.length > 32;
 
   useEffect(() => {
-    if (!debouncedQuery) return;
+    if (!term || tooLong || term !== debouncedQuery) return;
 
     let cancelled = false;
     (async () => {
       try {
-        const searchResults: DeezerSong[] = await searchSong(debouncedQuery);
+        const searchResults = await searchSong(term, token);
         if (!cancelled) setResults(searchResults);
       } catch (error) {
-        if (!cancelled) {
-          setResults([]);
-          addError(error, "Could not search songs. Please try again.");
+        if (!cancelled && !handleSessionError(error, token)) {
+          setError(error instanceof ApiError
+            ? error.message
+            : "Couldn’t search songs. Check your connection.");
         }
       }
     })();
@@ -40,13 +45,14 @@ export function SearchContainer({
     return () => {
       cancelled = true;
     };
-  }, [debouncedQuery, addError]);
+  }, [term, tooLong, debouncedQuery, token, attempt]);
 
   const handleQueryChange = (value: string) => {
-    setQuery(value);
-    if (!value) {
-      setResults([]);
+    if (value.trim() !== term) {
+      setError("");
+      setResults(null);
     }
+    setQuery(value);
   };
 
   const selectSong = (result: DeezerSong): void => {
@@ -65,30 +71,52 @@ export function SearchContainer({
 
   return (
     <div
-      className={`h-full flex flex-col rounded-3xl bg-section-coral p-6 border-text-primary border-4 ${isLockedIn ? "opacity-50 pointer-events-none" : ""}`}
+      className={`min-h-0 flex flex-col rounded-3xl bg-section-coral p-3 sm:p-4 lg:p-6 border-text-primary border-4 ${isLockedIn ? "opacity-50 pointer-events-none" : ""}`}
     >
       {/* Search input */}
-      <div className="relative mb-4">
+      <div className="relative md:mb-4">
         <input
           type="text"
+          aria-label="Search for a song"
+          aria-invalid={tooLong}
+          aria-describedby="search-status"
           placeholder="Search for a song..."
           disabled={isLockedIn}
           value={query}
           onChange={(e) => handleQueryChange(e.target.value)}
-          className="w-full px-5 py-4 pl-14 rounded-pill bg-bg-card text-text-primary
+          className="w-full px-3 py-3 pl-11 sm:px-5 sm:py-4 sm:pl-14 rounded-pill bg-bg-card text-text-primary
                      placeholder:text-text-muted font-bold border-border-heavy
                      focus:outline-none focus:ring-4 focus:ring-black/20"
           style={{ borderWidth: "var(--border-weight-heavy)" }}
         />
         <Search
-          className="absolute left-5 top-1/2 -translate-y-1/2 w-6 h-6 text-text-primary"
+          className="pointer-events-none absolute left-4 sm:left-5 top-1/2 -translate-y-1/2 size-5 sm:size-6 text-text-primary"
           strokeWidth={3}
         />
       </div>
 
-      {/* Results list */}
-      <div className="flex-1 overflow-y-auto space-y-1">
-        {results.map((result) => (
+      <div id="search-status" role="status" className="text-sm font-bold text-center not-empty:py-3">
+        {tooLong ? "Use 32 characters or fewer to search." : error ? (
+          <>
+            <p>{error}</p>
+            <button
+              type="button"
+              className="mt-2 rounded-full border-2 bg-bg-card px-4 py-2 font-black cursor-pointer"
+              onClick={() => {
+                setError("");
+                setAttempt((value) => value + 1);
+              }}
+            >
+              Try again
+            </button>
+          </>
+        ) : term && !results ? "Searching…" : results?.length === 0
+          ? "No songs found. Try another title or artist."
+          : null}
+      </div>
+
+      <div className="md:flex-1 md:overflow-y-auto space-y-1 max-md:not-empty:mt-2">
+        {results?.map((result) => (
           <SearchResult
             key={result.id}
             song={result}

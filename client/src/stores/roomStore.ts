@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { type Mode, type Status } from "../types/sharedTypes";
+import { roomSessionStorage } from "./tokenStore";
 
 interface Player {
   id: string;
@@ -53,7 +54,7 @@ const useRoomStore = create<RoomState>()(
     }),
     {
       name: "room-storage",
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() => roomSessionStorage("room-storage")),
       partialize: (state) => ({
         code: state.code,
         players: state.players,

@@ -8,7 +8,6 @@ interface SongCardProps {
   song: BracketSlot | null;
   state: "empty" | "active" | "decided-winner" | "decided-loser" | "normal";
   onPick?: (matchupIndex: number, winnerSongId: string) => void;
-  size?: "base" | "quarter" | "semi" | "final";
   parentIndex: number;
 }
 
@@ -16,21 +15,13 @@ export function MatchupCard({
   song,
   state,
   onPick,
-  size = "base",
   parentIndex,
 }: SongCardProps) {
-  const sizeClasses = {
-    base: "w-[400px]",
-    quarter: "w-[400px]",
-    semi: "w-[437px]",
-    final: "w-[473px]",
-  };
-
   // Render TBD if null
   if (state === "empty" || !song) {
     return (
       <div
-        className={`${sizeClasses[size]} border-[3px] border-dashed border-black/30 rounded-2xl flex items-center justify-center bg-transparent`}
+        className="w-full border-[3px] border-dashed border-black/30 rounded-2xl flex items-center justify-center bg-transparent"
         style={{ height: CARD_H }}
       >
         <div className="text-black/40 font-black text-lg">TBD</div>
@@ -52,7 +43,7 @@ export function MatchupCard({
 
   return (
     <div
-      className={`${sizeClasses[size]} ${isLoser ? "opacity-60" : ""} relative transition-all duration-300`}
+      className={`w-full ${isLoser ? "opacity-60" : ""} relative transition-all duration-300`}
       style={{ height: CARD_H }}
     >
       {/* Loser X badge — lives on the outer wrapper so it escapes the inner card's overflow-hidden */}
@@ -78,7 +69,7 @@ export function MatchupCard({
         <div className="relative z-10 flex h-full">
           {/* A/B player strip */}
           <div
-            className="w-[36px] shrink-0 border-r-[3px] border-black flex items-center justify-center"
+            className="w-7 sm:w-[36px] shrink-0 border-r-[3px] border-black flex items-center justify-center"
             style={{
               backgroundColor: song.role === "player_a" ? "#FF7B6B" : "#2DD4BF",
             }}
@@ -89,20 +80,20 @@ export function MatchupCard({
           </div>
 
           {/* Card content */}
-          <div className="flex-1 flex items-center gap-3 p-4 min-w-0">
+          <div className="flex-1 flex items-center gap-2 p-2 sm:gap-3 sm:p-4 min-w-0">
             {/* Album play btn overlay */}
             <PreviewAlbumArt
               songId={song.songId}
               previewUrl={song.previewUrl}
               albumArt={song.albumArt}
               title={song.title}
-              className="h-16 w-16 rounded-lg border-[3px] border-black"
+              className="size-12 sm:size-16 rounded-lg border-[3px] border-black"
               showOverlayByDefault
             />
 
             {/* Song info */}
             <div className="flex-1 min-w-0">
-              <div className="font-black text-black truncate text-base leading-tight">
+              <div className="font-black text-black max-sm:line-clamp-2 max-sm:[overflow-wrap:anywhere] sm:truncate text-sm sm:text-base leading-tight">
                 {song.title}
               </div>
               <div className="font-bold text-black/50 truncate text-[12px]">
@@ -124,13 +115,13 @@ export function MatchupCard({
           <button
             onClick={() => onPick(parentIndex, song.songId)}
             aria-label={`Pick ${song.title}`}
-            className={`group absolute rounded-2xl mx-auto left-0 right-0 top-full mt-2 z-10 flex justify-between items-center gap-2.5 bg-[#FFD952] text-black border-2 border-black px-3 py-2 uppercase cursor-pointer shadow-[4px_4px_0_#0A0A0A] transition-[transform,box-shadow,background-color] duration-[120ms] ease-in-out hover:translate-x-[-1px] hover:translate-y-[-1px] hover:shadow-[5px_5px_0_#0A0A0A] active:translate-x-[3px] active:translate-y-[3px] active:shadow-[1px_1px_0_#0A0A0A] ${
+            className={`group absolute rounded-2xl mx-auto left-0 right-0 top-full mt-2 z-10 flex max-sm:min-h-11 justify-between items-center gap-2.5 bg-[#FFD952] text-black border-2 border-black px-3 py-2 uppercase cursor-pointer shadow-[4px_4px_0_#0A0A0A] transition-[transform,box-shadow,background-color] duration-[120ms] ease-in-out hover:translate-x-[-1px] hover:translate-y-[-1px] hover:shadow-[5px_5px_0_#0A0A0A] active:translate-x-[3px] active:translate-y-[3px] active:shadow-[1px_1px_0_#0A0A0A] ${
               song.role === "player_a"
                 ? "hover:bg-[#FF7B6B]"
                 : "hover:bg-[#2DD4BF]"
             }`}
           >
-            <span className="text-xs font-black tracking-[0.18em] text-left">
+            <span className="shrink-0 text-xs font-black tracking-widest sm:tracking-[0.18em] text-left">
               PICK THIS SONG
             </span>
             <span className="text-[10px] font-bold tracking-[0.12em] text-black/60 max-w-[140px] truncate text-right group-hover:text-black">

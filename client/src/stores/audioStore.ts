@@ -1,5 +1,11 @@
 import { create } from "zustand";
 
+const playbackFailure = {
+  error: "Couldn’t play this preview. Try again or choose another song.",
+  isPlaying: false,
+  isLoading: false,
+};
+
 interface AudioStore {
   audioEl: HTMLAudioElement | null;
   currentUrl: string | null;
@@ -35,9 +41,9 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
       set({ audioEl: el });
     }
 
-    const isSameSong = get().currentSongId === songId;
+    const { currentSongId, currentUrl, error } = get();
 
-    if (!isSameSong) {
+    if (currentSongId !== songId || currentUrl !== url || error) {
       el.pause();
       el.src = url;
       el.currentTime = 0;
@@ -52,11 +58,9 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
     }
 
     el.play().catch((err) => {
-      set({
-        error: err?.message ?? "Playback failed",
-        isPlaying: false,
-        isLoading: false,
-      });
+      // Switching tracks or stopping intentionally aborts a pending play.
+      if (err?.name === "AbortError" || get().currentUrl !== url) return;
+      set(playbackFailure);
     });
   },
 
@@ -121,11 +125,7 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
     });
 
     el.addEventListener("error", () => {
-      set({
-        error: "Failed to load preview",
-        isPlaying: false,
-        isLoading: false,
-      });
+      if (get().currentUrl) set(playbackFailure);
     });
   },
 }));

@@ -22,29 +22,11 @@ async function getAllUsers(code: string) {
   };
 }
 
-// kept for potential kick logic
-async function removeUser(userId: string) {
-  await prisma.player.delete({
-    where: { id: userId },
-  });
-}
-
 async function setPlayerConnected(userId: string, connected: boolean) {
-  await prisma.player.update({
+  return prisma.player.updateMany({
     where: { id: userId },
     data: { connected: connected },
   });
-}
-
-async function getUserRoleById(userId: string) {
-  const user = await prisma.player.findUnique({
-    where: { id: userId },
-  });
-  if (!user) {
-    throw new Error(`Cannot find user with id: ${userId}`);
-  }
-
-  return user.role;
 }
 
 async function getUserSessionById(userId: string) {
@@ -54,6 +36,8 @@ async function getUserSessionById(userId: string) {
       room: {
         select: {
           code: true,
+          createdAt: true,
+          status: true,
         },
       },
     },
@@ -62,8 +46,6 @@ async function getUserSessionById(userId: string) {
 
 export {
   getAllUsers,
-  removeUser,
-  getUserRoleById,
   getUserSessionById,
   setPlayerConnected,
 };

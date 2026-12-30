@@ -8,7 +8,8 @@ import { useNavigate } from "react-router";
 import { useAuthStore } from "../../stores/authStore";
 import { useRoomStore } from "../../stores/roomStore";
 import { useTokenStore } from "../../stores/tokenStore";
-import { useToastStore } from "../../stores/toastStore";
+import { getErrorMessage, useToastStore } from "../../stores/toastStore";
+import { leaveCurrentRoom } from "../../utils/leaveRoom";
 
 const palette = {
   coral: "var(--color-section-coral)",
@@ -61,40 +62,37 @@ function HeroSection({ goHome }: { goHome: () => void }) {
   const persistedName = useAuthStore((state) => state.name);
   const setToken = useTokenStore((state) => state.setToken);
   const setRoomCode = useRoomStore((state) => state.setCode);
-  const addError = useToastStore((state) => state.addError);
-
   const [name, setName] = useState(persistedName);
   const [code, setCode] = useState("");
+  const [pending, setPending] = useState<"create" | "join" | null>(null);
+  const [error, setError] = useState("");
 
-  const nameIsEmpty = name.length === 0;
-  const codeIsEmpty = code.length !== 6;
+  const displayName = name.trim();
+  const roomCode = code.trim();
+  const validName = displayName.length > 0 && displayName.length <= 12;
+  const validCode = /^[A-Za-z0-9_-]{6}$/.test(roomCode);
+  const initial = Array.from(displayName)[0] ?? "?";
 
-  const initial = nameIsEmpty ? "?" : name[0];
-
-  const handleJoin = async () => {
+  const enterRoom = async (action: "create" | "join") => {
+    setPending(action);
+    setError("");
     try {
-      const response = await joinRoom(name, code);
+      const response = action === "join"
+        ? await joinRoom(displayName, roomCode)
+        : await createRoom(displayName);
+      leaveCurrentRoom();
       setAuth(response.name, response.role, response.id);
       setToken(response.jwt);
       setRoomCode(response.code);
       navigate(`/lobby/${response.code}`);
     } catch (error) {
-      addError(
-        error,
-        "Could not join the room. Please check the code and try again.",
-      );
-    }
-  };
-
-  const handleCreate = async () => {
-    try {
-      const response = await createRoom(name);
-      setAuth(response.name, response.role, response.id);
-      setToken(response.jwt);
-      setRoomCode(response.code);
-      navigate(`/lobby/${response.code}`);
-    } catch (error) {
-      addError(error, "Could not create the room. Please try again.");
+      if (action === "create") {
+        useToastStore.getState().addError(error, "Could not create the room. Please try again.");
+      } else {
+        setError(getErrorMessage(error, "Could not join the room. Please try again."));
+      }
+    } finally {
+      setPending(null);
     }
   };
 
@@ -149,7 +147,7 @@ function HeroSection({ goHome }: { goHome: () => void }) {
 
         {/* Add fade up anim to div below + 0.1s animation delay */}
         <div className="bg-white p-7 mb-6 shadow-[6px_6px_0_#0A0A0A] border-2 border-text-primary rounded-3xl">
-          <label className="block font-black text-sm tracking-widest uppercase text-text-primary/60 mb-3">
+          <label htmlFor="display-name" className="block font-black text-sm tracking-widest uppercase text-text-primary/60 mb-3">
             <span>Your Name</span>
           </label>
           <div className="flex gap-3.5 items-center">
@@ -160,12 +158,21 @@ function HeroSection({ goHome }: { goHome: () => void }) {
               {initial}
             </div>
             <input
-              className="w-full text-lg font-bold text-text-primary py-4.5 px-5.5 border-2 border-text-primary rounded-2xl bg-white outline-none transition-[translate,box-shadow] duration-120 ease-[ease] focus:-translate-px focus:shadow-[3px_3px_0_#0A0A0A]"
+              id="display-name"
+              aria-describedby="name-hint"
+              aria-invalid={!!name && !validName}
+              disabled={!!pending}
+              className="min-w-0 w-full text-lg font-bold text-text-primary py-4.5 px-3 sm:px-5.5 border-2 border-text-primary rounded-2xl bg-white outline-none transition-[translate,box-shadow] duration-120 ease-[ease] focus:-translate-px focus:shadow-[3px_3px_0_#0A0A0A]"
               placeholder="What should we call you?"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => { setName(e.target.value); setError(""); }}
             />
           </div>
+          <p id="name-hint" aria-live="polite" className={`mt-3 text-sm font-bold ${name && !validName ? "text-red-800" : "text-text-secondary"}`}>
+            {name && !displayName ? "Enter a name that isn’t just spaces."
+              : displayName.length > 12 ? "Shorten your name to 12 characters or fewer."
+              : "Use 1–12 characters. This name will appear in the room."}
+          </p>
         </div>
 
         <div className="flex flex-col gap-6 md:flex-row">
@@ -194,7 +201,7 @@ function HeroSection({ goHome }: { goHome: () => void }) {
               </h2>
               <p className="text-lg leading-[1.5] font-medium text-text-primary mx-0 mt-0 mb-6 md:text-base">
                 <span>
-                  Spin up a fresh room. You'll get a 6-letter code to share with
+                  Spin up a fresh room. You'll get a 6-character code to share with
                   your crew.
                 </span>
               </p>
@@ -203,14 +210,13 @@ function HeroSection({ goHome }: { goHome: () => void }) {
             <div className="flex-1"></div>
 
             <div className="relative z-2 flex flex-col gap-2.5">
-              {/* Add cursor not allowed if name not filled in */}
               <HomeButton
                 size="large"
                 variant="dark"
-                onClick={() => handleCreate()}
-                disabled={nameIsEmpty}
+                onClick={() => enterRoom("create")}
+                disabled={!validName || !!pending}
               >
-                <span className="uppercase">CREATE LOBBY</span>
+                <span>{pending === "create" ? "Creating…" : "Create lobby"}</span>
                 <ArrowRight aria-hidden="true" size={18} strokeWidth={3} />
               </HomeButton>
             </div>
@@ -238,30 +244,40 @@ function HeroSection({ goHome }: { goHome: () => void }) {
                 <span>LOBBY</span>
               </h2>
               <p className="text-sm leading-[1.5] font-medium text-text-primary mx-0 mt-0 mb-5">
-                <span>Got a code from a friend? Drop it in below.</span>
+                Enter all 6 characters exactly as shared. Capitalization matters.
               </p>
-              <label className="block font-black text-xs tracking-widest uppercase text-text-primary/60 mb-2">
+              <label htmlFor="room-code" className="block font-black text-xs tracking-widest uppercase text-text-primary/60 mb-2">
                 <span>LOBBY CODE</span>
               </label>
               <input
-                className="font-mono text-2xl tracking-[0.35em] uppercase text-center w-full px-5.5 py-4.5 font-bold border-2 border-text-primary rounded-2xl bg-white text-text-primary outline-none transition-[translate,box-shadow] duration-120 ease-[ease] focus:-translate-px focus:shadow-[3px_3px_0_#0A0A0A]"
-                placeholder="ABC123"
+                id="room-code"
+                aria-invalid={!!code && !validCode}
+                aria-describedby="code-hint"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                disabled={!!pending}
+                className="font-mono text-2xl tracking-[0.35em] text-center w-full px-3 py-4.5 font-bold border-2 border-text-primary rounded-2xl bg-white text-text-primary outline-none transition-[translate,box-shadow] duration-120 ease-[ease] focus:-translate-px focus:shadow-[3px_3px_0_#0A0A0A]"
+                placeholder="aB_9-x"
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => { setCode(e.target.value); setError(""); }}
               />
+              <p id="code-hint" aria-live="polite" className="mt-2 text-sm font-bold">
+                {code && !validCode && "Use 6 characters. Letters, numbers, hyphens and underscores only."}
+              </p>
+              {error && <p role="alert" className="mt-2 rounded-xl border-2 bg-white p-3 text-sm font-bold">{error}</p>}
             </div>
 
             <div className="flex-1"></div>
 
             <div className="relative z-2 flex flex-col gap-2.5">
-              {/* Add cursor not allowed if name not filled in */}
               <HomeButton
                 size="large"
                 variant="dark"
-                onClick={() => handleJoin()}
-                disabled={nameIsEmpty || codeIsEmpty}
+                onClick={() => enterRoom("join")}
+                disabled={!validName || !validCode || !!pending}
               >
-                <span className="uppercase">JOIN LOBBY</span>
+                <span>{pending === "join" ? "Joining…" : "Join lobby"}</span>
                 <ArrowRight aria-hidden="true" size={18} strokeWidth={3} />
               </HomeButton>
             </div>
