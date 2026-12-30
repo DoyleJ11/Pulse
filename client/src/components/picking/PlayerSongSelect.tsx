@@ -1,3 +1,4 @@
+import { handleSessionError } from "../../utils/leaveRoom";
 import { SearchContainer } from "./SearchContainer";
 import { SongContainer } from "./SongContainer";
 import { useSongStore } from "../../stores/songStore";
@@ -34,6 +35,10 @@ export function PlayerSongSelect({
       isLockedIn: isLockedIn,
     };
 
+    // Do not queue pick state before App has restored the authenticated
+    // socket session. The roomState response will publish the latest state.
+    if (!socket.connected) return;
+
     socket.emit("pickUpdate", {
       songCount: selectedSongs.length,
       lockedIn: isLockedIn,
@@ -41,15 +46,16 @@ export function PlayerSongSelect({
   }, [selectedSongs.length, isLockedIn]);
 
   useEffect(() => {
-    socket.on("roomState", () => {
+    const onRoomState = () => {
       socket.emit("pickUpdate", {
         songCount: pickRef.current.songCount,
         lockedIn: pickRef.current.isLockedIn,
       });
-    });
+    }
+    socket.on("roomState", onRoomState);
 
     return () => {
-      socket.off("roomState");
+      socket.off("roomState", onRoomState);
     };
   }, []);
 
@@ -57,55 +63,55 @@ export function PlayerSongSelect({
     setIsLoading(true);
     try {
       await submitPicks(selectedSongs, roomCode, token);
-      setLockIn(true);
-      setIsLoading(false);
+      // The bracket event can clear these picks before the HTTP reply arrives.
+      if (useSongStore.getState().selectedSongs === selectedSongs) setLockIn(true);
     } catch (err) {
-      setIsLoading(false);
+      if (handleSessionError(err, token)) return;
       useToastStore
         .getState()
         .addError(err, "Error locking in. Please try again.");
+    } finally {
+      setIsLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-bg-cream p-8">
+    <div className="min-h-screen bg-bg-cream p-4 sm:p-6 lg:p-8 md:h-dvh md:min-h-[44rem]">
       {isLockedIn && <WaitingOverlay />}
-      <div className="max-w-[1000px] mx-auto">
+      <div className="max-w-[1000px] mx-auto md:flex md:h-full md:flex-col">
         {/* Page header */}
-        <div className="flex items-start justify-between mb-8">
+        <div className="flex items-start justify-between gap-2">
           <div>
-            <h1 className="text-7xl font-black text-text-primary tracking-tighter uppercase">
+            <h1 className="text-5xl sm:text-7xl font-black text-text-primary tracking-tighter uppercase">
               PULSE
             </h1>
-            <p className="text-xl font-bold text-text-secondary">
+            <p className="text-base sm:text-xl font-bold text-text-secondary">
               Room:{" "}
               <span className="text-text-primary font-black">
                 {roomCode || "------"}
               </span>
             </p>
-            {themeWord && (
-              <div className="mt-3">
-                <ThemePill themeWord={themeWord} />
-              </div>
-            )}
           </div>
 
           {/* Song counter pill */}
           <div
-            className="bg-section-teal border-border-heavy rounded-pill px-6 py-3"
+            className="shrink-0 bg-section-teal border-border-heavy rounded-pill px-3 py-2 sm:px-6 sm:py-3"
             style={{ borderWidth: "var(--border-weight-heavy)" }}
           >
-            <span className="text-2xl font-black text-text-primary tracking-tight">
+            <span className="text-sm sm:text-2xl font-black text-text-primary tracking-tight">
               {selectedSongs.length}/8 SONGS
             </span>
           </div>
         </div>
 
-        {/* Two-panel layout */}
-        <div
-          className="grid grid-cols-2 gap-6"
-          style={{ height: "calc(100vh - 200px)" }}
-        >
+        {themeWord && (
+          <div className="mt-3">
+            <ThemePill themeWord={themeWord} />
+          </div>
+        )}
+
+        {/* Use normal page scrolling on phones and scroll each list on larger screens. */}
+        <div inert={isLoading || isLockedIn} className="mt-5 grid grid-cols-1 gap-4 md:mt-8 md:min-h-0 md:flex-1 md:grid-cols-2 md:grid-rows-1 md:gap-6">
           <SearchContainer onAddSong={addSong} isLockedIn={isLockedIn} />
           <SongContainer
             selectedSongs={selectedSongs}

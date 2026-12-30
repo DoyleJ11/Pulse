@@ -10,7 +10,7 @@ interface Toast {
 
 interface ToastStore {
     toasts: Toast[];
-    addToast: (message: string, type?: ToastType) => void;
+    addToast: (message: string, type?: ToastType) => string;
     addError: (error: unknown, fallback?: string) => void;
     removeToast: (id: string) => void;
 }
@@ -46,6 +46,7 @@ export const useToastStore = create<ToastStore>((set) => ({
                 toasts: state.toasts.filter((t) => t.id !== id),
             }));
         }, 3000);
+        return id;
     },
     addError: (error, fallback) => {
         const message = getErrorMessage(error, fallback);

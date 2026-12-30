@@ -1,194 +1,220 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { Crown } from "lucide-react";
-import { fetchBracket } from "../../services/api";
+import { Crown, Flag, GitFork, House, Sparkle } from "lucide-react";
+import { fetchRoomState } from "../../services/api";
+import { useAudioStore } from "../../stores/audioStore";
 import { useRoomStore } from "../../stores/roomStore";
 import { useTokenStore } from "../../stores/tokenStore";
-import { useToastStore } from "../../stores/toastStore";
-import { type BracketSlot } from "../bracket/BracketView";
 import { formatDuration } from "../../utils/formatDuration";
-import { leaveCurrentRoom } from "../../utils/leaveRoom";
+import { handleSessionError, leaveCurrentRoom } from "../../utils/leaveRoom";
+import {
+  buildMatchupRows,
+  type MatchupRow,
+} from "../../utils/tournamentReport";
+import { Vinyl } from "../home/Vinyl";
+import { Nav } from "../ui/Nav";
 import { PreviewAlbumArt } from "../ui/PreviewAlbumArt";
-import { ThemePill } from "../ui/ThemePill";
+import { TournamentReport } from "./TournamentReport";
+
+async function loadResults(code: string, token: string) {
+  const room = await fetchRoomState(code, token);
+  if (room.status !== "complete" || !room.bracket) {
+    throw new Error("Tournament results are unavailable.");
+  }
+  const rows = buildMatchupRows(room.bracket.state, room.players);
+  return {
+    rows,
+    code: room.code,
+    themeWord: room.themeWord,
+    generatedAt: new Date(),
+  };
+}
+
+const buttonStyle =
+  "inline-flex items-center justify-center gap-2 rounded-xl border-ink px-3 py-2 text-sm font-black shadow-small transition hover:-translate-y-0.5 active:translate-y-0.5 cursor-pointer";
 
 export function PostGame() {
   const navigate = useNavigate();
-  const lobbyCode = useRoomStore((state) => state.code);
-  const players = useRoomStore((state) => state.players);
-  const themeWord = useRoomStore((state) => state.themeWord);
-  const addError = useToastStore((state) => state.addError);
+  const code = useRoomStore((state) => state.code);
   const token = useTokenStore((state) => state.token);
-
-  const [bracketSlots, setBracketSlots] = useState<(BracketSlot | null)[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const stop = useAudioStore((state) => state.stop);
+  const [attempt, setAttempt] = useState(0);
+  const [results, setResults] = useState<
+    Awaited<ReturnType<typeof loadResults>> | "error" | null
+  >(null);
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      if (!lobbyCode) {
-        setIsLoading(false);
-        return;
-      }
-      try {
-        const result = await fetchBracket(lobbyCode, token);
-        if (cancelled) return;
-        setBracketSlots(result.state as (BracketSlot | null)[]);
-      } catch (err) {
-        if (!cancelled) {
-          addError(err, "Could not load the post-game summary.");
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    })();
+    if (code && token) {
+      loadResults(code, token).then(
+        (report) => {
+          if (!cancelled) setResults(report);
+        },
+        (error) => {
+          if (!cancelled && !handleSessionError(error, token)) setResults("error");
+        },
+      );
+    }
     return () => {
       cancelled = true;
+      stop();
     };
-  }, [lobbyCode, token, addError]);
+  }, [code, token, attempt, stop]);
 
-  const champion = bracketSlots[0] ?? null;
-  const decidedCount = bracketSlots
-    .slice(0, 15)
-    .filter((s) => s !== null).length;
-  const winningPlayer = champion
-    ? players.find((p) => p.role === champion.role)
-    : null;
-
-  const handleBackToHome = () => {
+  const goHome = () => {
     leaveCurrentRoom();
     navigate("/");
   };
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <p className="font-mono uppercase tracking-widest text-sm text-text-primary/60">
-          Loading…
-        </p>
-      </div>
-    );
-  }
+  const final =
+    results && results !== "error"
+      ? results.rows.find((row) => row.parentIndex === 0)
+      : null;
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center gap-6 p-10">
-      {themeWord && (
-        <div className="mb-4">
-          <ThemePill themeWord={themeWord} />
-        </div>
-      )}
-      {champion ? (
-        <ChampionHero champion={champion} winnerName={winningPlayer?.name} />
-      ) : (
-        <EarlyEndCard decidedCount={decidedCount} />
-      )}
-      <div className="flex items-center gap-4">
-        {lobbyCode && (
-          <button
-            onClick={() => navigate(`/lobby/${lobbyCode}/bracket`)}
-            className="bg-bg-card text-black border-2 border-black px-6 py-3 uppercase font-black tracking-widest cursor-pointer rounded-2xl shadow-[4px_4px_0_#0A0A0A] transition-[transform,box-shadow,background-color] duration-[120ms] ease-in-out hover:translate-x-[-1px] hover:translate-y-[-1px] hover:shadow-[5px_5px_0_#0A0A0A] active:translate-x-[3px] active:translate-y-[3px] active:shadow-[1px_1px_0_#0A0A0A]"
+    <>
+      <Nav
+        onHome={goHome}
+        rightSlot={
+          <div className="flex gap-2 sm:gap-4">
+            {code && token && (
+              <button
+                className={`${buttonStyle} bg-white`}
+                onClick={() => navigate(`/lobby/${code}/bracket`)}
+                aria-label="Back to bracket"
+              >
+                <GitFork
+                  className="size-4 rotate-90 max-[350px]:hidden"
+                  strokeWidth={3}
+                />
+                <span>
+                  <span className="hidden sm:inline">Back to </span>Bracket
+                </span>
+              </button>
+            )}
+            <button
+              className={`${buttonStyle} bg-golden`}
+              onClick={goHome}
+              aria-label="Back to home"
+            >
+              <House className="size-4" strokeWidth={3} />
+              <span className="hidden sm:inline">Home</span>
+            </button>
+          </div>
+        }
+      />
+      <main className="mx-auto max-w-6xl px-5 pt-2 pb-14 sm:px-8 [overflow-wrap:anywhere]">
+        {!code || !token || results === "error" ? (
+          <section
+            role="alert"
+            className="mx-auto mt-16 max-w-lg rounded-3xl border-[3px] bg-white p-8 text-center shadow-heavy"
           >
-            Back to Bracket
-          </button>
+            <h1 className="display text-3xl uppercase">Results unavailable</h1>
+            <p className="my-5 font-semibold">
+              {code && token
+                ? "We couldn’t load this bracket. Try again or return home."
+                : "Rejoin the room to view its results."}
+            </p>
+            {code && token ? (
+              <button
+                className={`${buttonStyle} bg-golden`}
+                onClick={() => {
+                  setResults(null);
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                Try again
+              </button>
+            ) : (
+              <button className={`${buttonStyle} bg-golden`} onClick={goHome}>
+                Back to home
+              </button>
+            )}
+          </section>
+        ) : !results ? (
+          <p role="status" className="mt-16 text-center font-bold">
+            Loading results…
+          </p>
+        ) : (
+          <>
+            {final ? (
+              <ChampionHero final={final} />
+            ) : (
+              <EarlyEndCard count={results.rows.length} />
+            )}
+            <TournamentReport {...results} />
+          </>
         )}
-        <button
-          onClick={handleBackToHome}
-          className="bg-[#FFD952] text-black border-2 border-black px-6 py-3 uppercase font-black tracking-widest cursor-pointer rounded-2xl shadow-[4px_4px_0_#0A0A0A] transition-[transform,box-shadow,background-color] duration-[120ms] ease-in-out hover:translate-x-[-1px] hover:translate-y-[-1px] hover:shadow-[5px_5px_0_#0A0A0A] active:translate-x-[3px] active:translate-y-[3px] active:shadow-[1px_1px_0_#0A0A0A]"
-        >
-          Back to Home
-        </button>
-      </div>
-    </div>
+      </main>
+    </>
   );
 }
 
-function ChampionHero({
-  champion,
-  winnerName,
-}: {
-  champion: BracketSlot;
-  winnerName: string | undefined;
-}) {
-  const playerColor = champion.role === "player_a" ? "#FF7B6B" : "#2DD4BF";
-  const playerLabel = champion.role === "player_a" ? "PLAYER A" : "PLAYER B";
-
+function ChampionHero({ final }: { final: MatchupRow }) {
+  const { winner, player } = final;
+  const isA = winner.role === "player_a";
   return (
-    <div className="relative w-full max-w-[640px] bg-[#FFD952] border-[3px] border-black rounded-3xl p-10 shadow-[10px_10px_0px_0px_#0A0A0A] flex flex-col items-center text-center gap-6">
-      <div className="absolute -top-7 left-1/2 -translate-x-1/2 w-14 h-14 bg-black rounded-full border-[3px] border-black flex items-center justify-center">
-        <Crown
-          className="w-7 h-7 text-[#FFD952] fill-[#FFD952]"
-          strokeWidth={0}
+    <section className="flex items-center justify-between gap-3 rounded-3xl border-[3px] bg-golden p-5 shadow-heavy sm:px-10 sm:py-8">
+      <div className="min-w-0">
+        <h1 className="flex items-center gap-2 text-xs font-black uppercase tracking-widest sm:text-base">
+          <Crown className="size-5 fill-current sm:size-6" /> Champion
+        </h1>
+        <h2 className="display mt-3 text-3xl uppercase sm:text-5xl lg:text-6xl">
+          {winner.title}
+        </h2>
+        <p className="mt-2 font-bold text-text-secondary sm:text-xl">
+          {winner.artist}{" "}
+          <span className="text-sm tabular-nums">
+            · {formatDuration(winner.duration)}
+          </span>
+        </p>
+        <div
+          className={`mt-4 inline-flex items-center gap-2 rounded-full border-ink py-1 pr-4 pl-1 text-sm font-black shadow-small sm:text-base ${isA ? "bg-player-a" : "bg-player-b"}`}
+        >
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-ink text-xs text-white">
+            {isA ? "A" : "B"}
+          </span>
+          {player} wins
+        </div>
+      </div>
+      <div className="relative mr-1 shrink-0 sm:mr-16 lg:mr-28">
+        <div
+          aria-hidden="true"
+          className="absolute top-0 left-1/2 hidden sm:block"
+        >
+          <Vinyl color="var(--color-coral)" size={160} />
+        </div>
+        <Sparkle
+          aria-hidden="true"
+          className="absolute -top-6 -right-2 size-6 fill-white sm:-right-24 sm:size-10"
+        />
+        <Sparkle
+          aria-hidden="true"
+          className="absolute -bottom-6 -left-2 size-5 fill-white sm:-left-14 sm:size-8"
+        />
+        <PreviewAlbumArt
+          songId={winner.songId}
+          previewUrl={winner.previewUrl}
+          albumArt={winner.albumArt}
+          title={winner.title}
+          showOverlayByDefault
+          className="size-20 -rotate-6 rounded-xl border-[3px] bg-white shadow-small sm:size-40"
         />
       </div>
-
-      <div
-        className="w-full text-center text-2xl font-black text-black/70 uppercase tracking-[0.28em]"
-        style={{ fontStretch: "condensed" }}
-      >
-        Champion
-      </div>
-
-      <PreviewAlbumArt
-        songId={champion.songId}
-        previewUrl={champion.previewUrl}
-        albumArt={champion.albumArt}
-        title={champion.title}
-        className="h-40 w-40 rounded-2xl border-[3px] border-black shadow-[4px_4px_0_#0A0A0A]"
-      />
-
-      <div className="flex flex-col gap-1">
-        <h1
-          className="text-5xl font-black text-black uppercase tracking-tight leading-none"
-          style={{ fontStretch: "condensed" }}
-        >
-          {champion.title}
-        </h1>
-        <p className="text-xl font-bold text-black/60">{champion.artist}</p>
-        <p className="text-xs font-mono font-bold text-black/40 tabular-nums tracking-widest mt-1">
-          {formatDuration(champion.duration)}
-        </p>
-      </div>
-
-      <div
-        className="inline-flex items-center gap-3 border-2 border-black rounded-full pl-1.5 pr-5 py-1 shadow-[3px_3px_0_#0A0A0A]"
-        style={{ backgroundColor: playerColor }}
-      >
-        <span className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-black text-white font-black text-base">
-          {champion.role === "player_a" ? "A" : "B"}
-        </span>
-        <span className="font-black text-lg text-black uppercase tracking-tight">
-          {winnerName ? `${winnerName} wins` : `${playerLabel} wins`}
-        </span>
-      </div>
-    </div>
+    </section>
   );
 }
 
-function EarlyEndCard({ decidedCount }: { decidedCount: number }) {
+function EarlyEndCard({ count }: { count: number }) {
   return (
-    <div className="w-full max-w-[520px] bg-bg-card border-[3px] border-black rounded-3xl p-10 shadow-[8px_8px_0px_0px_#0A0A0A] flex flex-col items-center text-center gap-5">
-      <div className="text-xs font-mono font-bold text-text-primary/50 uppercase tracking-[0.32em]">
-        No champion crowned
-      </div>
-      <h1
-        className="text-5xl font-black text-text-primary uppercase tracking-tight leading-none"
-        style={{ fontStretch: "condensed" }}
-      >
-        Game Ended Early
-      </h1>
-      <div className="flex items-baseline gap-2">
-        <span
-          className="text-7xl font-black text-text-primary tabular-nums leading-none"
-          style={{ fontStretch: "condensed" }}
-        >
-          {decidedCount}
-        </span>
-        <span className="text-2xl font-mono font-bold text-text-primary/50 uppercase tracking-widest">
-          / 15 matchups
-        </span>
-      </div>
-      <p className="text-sm font-bold text-text-primary/60">
-        The bracket didn't finish, but you can always start a new one.
+    <section className="rounded-3xl border-[3px] bg-lavender p-6 shadow-heavy sm:px-10 sm:py-8">
+      <p className="flex items-center gap-2 text-xs font-black uppercase tracking-widest sm:text-base">
+        <Flag className="size-5 fill-current" /> No champion crowned
       </p>
-    </div>
+      <h1 className="display mt-3 text-4xl uppercase sm:text-5xl">
+        Game ended early
+      </h1>
+      <p className="mt-3 font-bold">{count} of 15 matchups decided</p>
+    </section>
   );
 }

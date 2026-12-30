@@ -9,6 +9,7 @@ import {
 interface BracketCameraProps {
   currentMatchup: number | null;
   isReady: boolean;
+  viewportWidth: number;
 }
 
 const CAMERA_PAN_DELAY_MS = 1200;
@@ -23,6 +24,7 @@ function clamp(value: number, min: number, max: number) {
 export function useBracketCamera({
   currentMatchup,
   isReady,
+  viewportWidth,
 }: BracketCameraProps) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const championRef = useRef<HTMLDivElement | null>(null);
@@ -86,8 +88,8 @@ export function useBracketCamera({
     const verticalDiff = Math.abs(window.scrollY - targetPosition.top);
 
     return (
-      horizontalDiff < HORIZONTAL_CENTER_TOLERANCE &&
-      verticalDiff < VERTICAL_CENTER_TOLERANCE
+      horizontalDiff < Math.min(HORIZONTAL_CENTER_TOLERANCE, scroller.clientWidth / 4) &&
+      verticalDiff < Math.min(VERTICAL_CENTER_TOLERANCE, window.innerHeight / 3)
     );
   }, [getTargetScrollPosition]);
 
@@ -174,7 +176,7 @@ export function useBracketCamera({
     }, CAMERA_PAN_DELAY_MS);
 
     return () => window.clearTimeout(timeoutId);
-  }, [currentMatchup, isReady, moveToCurrentTarget]);
+  }, [currentMatchup, isReady, moveToCurrentTarget, viewportWidth]);
 
   return {
     scrollContainerRef,

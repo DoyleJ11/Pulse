@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { handleSessionError } from "../../utils/leaveRoom";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { fetchBracket } from "../../services/api";
 import { useRoomStore } from "../../stores/roomStore";
 import { socket } from "../../utils/socket";
 import { useAudioStore } from "../../stores/audioStore";
 import { Matchup } from "./Matchup";
+import { ROUNDS, type BracketSlot } from "../../utils/bracketUtils";
 import { CARD_H, CARD_W, MATCHUP_H } from "./bracketLayout";
 import { Crown, Crosshair } from "lucide-react";
 import { Nav } from "../ui/Nav";
@@ -26,41 +28,20 @@ interface Bracket {
   currentMatchup: number | null;
 }
 
-export interface BracketSlot {
-  songId: string;
-  deezerId: string;
-  title: string;
-  artist: string;
-  albumArt: string;
-  duration: number;
-  previewUrl: string | null;
-  submittedBy: string;
-  role: "player_a" | "player_b";
-  seed: number;
-}
+export type { BracketSlot } from "../../utils/bracketUtils";
 
 /* ============ Layout constants ============ */
 const R1_GAP = 100; // vertical gap between R1 matchups (also fits active card B's pick button)
 const ROW_H = MATCHUP_H + R1_GAP;
-const COL_W = CARD_W; // uniform card width across all rounds
-const CHAMPION_W = 420;
-const COL_GAP = 400;
 const TOP_PAD = 20;
 const BOTTOM_PAD = 60;
-// Horizontal inset for matchup content inside the canvas. Lanes still span
-// 0 → totalW so colored bands bleed all the way to the canvas (and viewport) edges.
-const LEFT_PAD = 40;
-const RIGHT_PAD = 40;
 
-/* ============ Bracket structure ============ */
-// Flat 31-slot heap layout: index 0 = champion, children of i at 2i+1, 2i+2.
-// Each round renders matchups whose result-slot is `parentIndex`, with competitors at 2p+1 and 2p+2.
-const ROUNDS: { parentIndices: number[] }[] = [
-  { parentIndices: [7, 8, 9, 10, 11, 12, 13, 14] }, // R16
-  { parentIndices: [3, 4, 5, 6] }, // QF
-  { parentIndices: [1, 2] }, // SF
-  { parentIndices: [0] }, // F
-];
+function subscribeToResize(onResize: () => void) {
+  window.addEventListener("resize", onResize);
+  return () => window.removeEventListener("resize", onResize);
+}
+
+const getViewportWidth = () => document.documentElement.clientWidth;
 
 /* ============ Round Headers ============ */
 const HEADERS = [
@@ -87,7 +68,7 @@ export function BracketView() {
   const playerB = players.find((p) => p.role === "player_b");
   const judge = players.find((p) => p.role === "judge");
   const isSoftDisconnected = usePresence();
-  const hasDisconnected = players.some((p) => isSoftDisconnected(p.id));
+  const hasDisconnected = players.some((p) => p.role !== "spectator" && isSoftDisconnected(p.id));
   const [bracket, setBracket] = useState<Bracket>({
     id: "",
     roomId: "",
@@ -106,9 +87,9 @@ export function BracketView() {
     try {
       const resultBracket = await fetchBracket(lobbyCode, token);
       setBracket(resultBracket);
-      const bracketState = resultBracket.state as (BracketSlot | null)[];
-      setBracketSlots(bracketState);
+      setBracketSlots(resultBracket.state);
     } catch (error) {
+      if (handleSessionError(error, token)) return;
       addError(
         error,
         "Could not load the bracket. Please refresh and try again.",
@@ -117,14 +98,23 @@ export function BracketView() {
   }, [lobbyCode, token, addError]);
 
   useEffect(() => {
-    socket.on("bracketUpdated", ({ state, currentMatchup }) => {
+    const onBracketUpdated = ({
+      state,
+      currentMatchup,
+    }: {
+      state: (BracketSlot | null)[];
+      currentMatchup: number | null;
+    }) => {
       setBracketSlots(state);
       setBracket((prev) => ({ ...prev, currentMatchup }));
-    });
+    }
 
-    socket.on("bracketComplete", () => {
+    const onBracketComplete = () => {
       console.log("Bracket complete!");
-    });
+    }
+
+    socket.on("bracketUpdated", onBracketUpdated);
+    socket.on("bracketComplete", onBracketComplete);
 
     const onConnect = () => {
       getBracket();
@@ -142,8 +132,8 @@ export function BracketView() {
 
     return () => {
       clearTimeout(initialFetch);
-      socket.off("bracketUpdated");
-      socket.off("bracketComplete");
+      socket.off("bracketUpdated", onBracketUpdated);
+      socket.off("bracketComplete", onBracketComplete);
       socket.off("connect", onConnect);
       socket.off("roomEnded", onRoomEnded);
     };
@@ -186,24 +176,30 @@ export function BracketView() {
   const fCenters = [(sfCenters[0] + sfCenters[1]) / 2];
   const roundCenters = [r1Centers, r2Centers, sfCenters, fCenters];
 
-  // Cumulative X positions per round. xs[0] starts at LEFT_PAD so matchup
-  // content sits inset from the canvas edge while lanes still extend to 0.
-  const xs: number[] = [LEFT_PAD];
+  // Use the same geometry for the headers, cards, connectors and camera targets.
+  const viewportWidth = useSyncExternalStore(subscribeToResize, getViewportWidth);
+  const inset = viewportWidth < 480 ? 20 : 40;
+  const columnWidth = Math.min(CARD_W, viewportWidth - inset * 2);
+  const championWidth = Math.min(420, viewportWidth - inset * 2);
+  const columnGap = viewportWidth < 640 ? 96 : 400;
+  const xs: number[] = [inset];
   for (let i = 0; i < 3; i++) {
-    xs.push(xs[i] + COL_W + COL_GAP);
+    xs.push(xs[i] + columnWidth + columnGap);
   }
-  const championX = xs[3] + COL_W + COL_GAP;
-  const totalW = championX + CHAMPION_W + RIGHT_PAD;
+  const championX = xs[3] + columnWidth + columnGap;
+  const totalW = championX + championWidth + inset;
   const totalH = TOP_PAD + 8 * ROW_H - R1_GAP + BOTTOM_PAD;
 
   // Connector layers — pair → parent for the bracket bends, plus a straight line F → champion.
   const connectorLayers = [
-    { from: r1Centers, to: r2Centers, x1: xs[0] + COL_W, x2: xs[1] },
-    { from: r2Centers, to: sfCenters, x1: xs[1] + COL_W, x2: xs[2] },
-    { from: sfCenters, to: fCenters, x1: xs[2] + COL_W, x2: xs[3] },
+    { from: r1Centers, to: r2Centers, x1: xs[0] + columnWidth, x2: xs[1] },
+    { from: r2Centers, to: sfCenters, x1: xs[1] + columnWidth, x2: xs[2] },
+    { from: sfCenters, to: fCenters, x1: xs[2] + columnWidth, x2: xs[3] },
   ];
 
   const champion = bracketSlots[0];
+  const finished = bracket.currentMatchup === null;
+  const endedEarly = finished && !champion;
 
   // Higher-level guard: don't render anything until both data sources have loaded.
   // After this point, downstream code can assume players + bracket exist.
@@ -216,6 +212,7 @@ export function BracketView() {
     recenter,
     showRecenter,
   } = useBracketCamera({
+    viewportWidth,
     currentMatchup: bracket.currentMatchup,
     isReady,
   });
@@ -235,31 +232,32 @@ export function BracketView() {
     <div className="flex flex-col">
       <Nav rightSlot={<BracketProgress decided={decidedCount} total={15} />} />
       {themeWord && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none">
+        <div className="self-center lg:fixed lg:top-4 xl:top-20 lg:left-1/2 lg:-translate-x-1/2 z-40 pointer-events-none">
           <ThemePill themeWord={themeWord} />
         </div>
       )}
       <BracketHeader
         matchupSongs={matchupSongs}
+        endedEarly={endedEarly}
         champion={champion}
         judge={judge}
         playerA={playerA}
         playerB={playerB}
       />
-      <div className="pt-10">
+      <div className="pt-2 sm:pt-10">
         <div ref={scrollContainerRef} className="overflow-x-auto no-scrollbar">
           <div className="relative" style={{ width: totalW }}>
             {/* Round lanes — full-height colored bands at 30% opacity behind everything.
-                Boundaries fall at the midpoint of each COL_GAP so each column sits centered
+                Boundaries fall at the midpoint of each gap so each column sits centered
                 in its lane and adjacent lanes touch with no seam. The wrapper spans both
                 the headers row and the canvas, so lanes paint behind both. */}
             {(() => {
               const boundaries = [
                 0,
-                xs[0] + COL_W + COL_GAP / 2, // R16 / QF
-                xs[1] + COL_W + COL_GAP / 2, // QF / SF
-                xs[2] + COL_W + COL_GAP / 2, // SF / F
-                xs[3] + COL_W + COL_GAP / 2, // F / Champion
+                xs[0] + columnWidth + columnGap / 2, // R16 / QF
+                xs[1] + columnWidth + columnGap / 2, // QF / SF
+                xs[2] + columnWidth + columnGap / 2, // SF / F
+                xs[3] + columnWidth + columnGap / 2, // F / Champion
                 totalW, // canvas right edge
               ];
               return HEADERS.map((header, i) => (
@@ -275,21 +273,20 @@ export function BracketView() {
               ));
             })()}
 
-            {/* Headers row — pt-10/pb-10 give 40px above (lane top → header top)
-                and 40px below (header bottom → canvas top). */}
+            {/* Round headers share the matchup column spacing. */}
             <div
-              className="relative flex gap-100 pt-10 pb-10 border-t-2 border-solid"
-              style={{ paddingLeft: LEFT_PAD }}
+              className="relative flex py-5 sm:py-10 border-t-2 border-solid"
+              style={{ paddingLeft: inset, gap: columnGap }}
             >
               {HEADERS.map((header) => {
                 const isIconSubtitle = typeof header.subtitle !== "string";
                 return (
                   <div
                     key={header.title}
-                    className="flex justify-between items-baseline h-14 rounded-xl px-5.5 py-3.5 shadow-[3px_3px_0px_0px_#0A0A0A] border-solid border-2 tracking-widest box-border shrink-0"
-                    style={{ backgroundColor: header.bg, width: CARD_W }}
+                    className="flex justify-between items-baseline h-14 rounded-xl px-3 sm:px-5.5 py-3.5 shadow-[3px_3px_0px_0px_#0A0A0A] border-solid border-2 sm:tracking-widest box-border shrink-0"
+                    style={{ backgroundColor: header.bg, width: isIconSubtitle ? championWidth : columnWidth }}
                   >
-                    <h1 className="text-base font-black uppercase">
+                    <h1 className="text-sm sm:text-base font-black uppercase">
                       {header.title}
                     </h1>
                     <span
@@ -334,7 +331,7 @@ export function BracketView() {
                 )}
                 {/* Final → Champion: straight line from right edge of F column to left edge of champion card */}
                 <line
-                  x1={xs[3] + COL_W}
+                  x1={xs[3] + columnWidth}
                   y1={fCenters[0]}
                   x2={championX}
                   y2={fCenters[0]}
@@ -353,7 +350,7 @@ export function BracketView() {
                     className="absolute"
                     style={{
                       left: xs[roundIdx],
-                      width: COL_W,
+                      width: columnWidth,
                       top: roundCenters[roundIdx][i] - MATCHUP_H / 2,
                       height: MATCHUP_H,
                     }}
@@ -378,31 +375,31 @@ export function BracketView() {
                 ref={championRef}
                 style={{
                   left: championX,
-                  width: CHAMPION_W,
+                  width: championWidth,
                   top: fCenters[0] - CARD_H,
                 }}
               >
                 {champion ? (
-                  <div className="bg-[#FFD952] border-[3px] border-black rounded-3xl p-8 shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]">
+                  <div className="bg-[#FFD952] border-[3px] border-black rounded-3xl p-4 sm:p-8 shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]">
                     <div
-                      className="mb-4 text-center text-4xl font-black uppercase tracking-tight text-black"
+                      className="mb-4 text-center text-3xl sm:text-4xl font-black uppercase tracking-tight text-black"
                       style={{ fontStretch: "condensed" }}
                     >
                       CHAMPION
                     </div>
-                    <div className="flex items-center gap-6">
+                    <div className="flex items-center gap-3 sm:gap-6">
                       <PreviewAlbumArt
                         songId={champion.songId}
                         previewUrl={champion.previewUrl}
                         albumArt={champion.albumArt}
                         title={champion.title}
-                        className="h-24 w-24 rounded-2xl border-[3px] border-black"
+                        className="size-16 sm:size-24 rounded-2xl border-[3px] border-black"
                       />
-                      <div className="flex-1">
-                        <div className="text-2xl font-black text-black mb-1">
+                      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                        <div className="line-clamp-3 text-lg sm:text-2xl font-black text-black mb-1">
                           {champion.title}
                         </div>
-                        <div className="text-lg font-bold text-black/70 mb-2">
+                        <div className="line-clamp-2 text-sm sm:text-lg font-bold text-black/70 mb-2">
                           {champion.artist}
                         </div>
                         <div className="inline-block bg-black text-[#FFD952] px-4 py-1 rounded-full border-[3px] border-black">
@@ -418,7 +415,7 @@ export function BracketView() {
                 ) : (
                   <div className="h-50 bg-[#FFD952] border-[3px] border-dashed border-black rounded-3xl flex flex-col items-center justify-center">
                     <div className="text-black/40 font-black text-lg">
-                      AWAITING CHAMPION
+                      {endedEarly ? "NO CHAMPION" : "AWAITING CHAMPION"}
                     </div>
                   </div>
                 )}
@@ -427,11 +424,11 @@ export function BracketView() {
           </div>
         </div>
       </div>
-      {(champion || showRecenter || (!champion && hasDisconnected)) && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3">
-          {champion && <ViewChampionBtn />}
+      {(finished || showRecenter || hasDisconnected) && (
+        <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-50 flex items-center gap-2 sm:gap-3">
+          {finished && <ViewChampionBtn endedEarly={endedEarly} />}
 
-          {!champion && hasDisconnected && (
+          {!finished && hasDisconnected && (
             <PermissionGuard allowedRoles={["player_a", "player_b", "judge"]}>
               <EndGameBtn />
             </PermissionGuard>

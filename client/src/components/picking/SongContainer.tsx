@@ -21,6 +21,7 @@ export function SongContainer({
   const maxSongs = 8;
   const emptySlots = maxSongs - selectedSongs.length;
   const isComplete = selectedSongs.length === maxSongs;
+  const needsReplacement = selectedSongs.some((song) => !song.preview);
 
   const seedColors = [
     "#FFD952", // 1 — yellow
@@ -35,21 +36,21 @@ export function SongContainer({
 
   return (
     <div
-      className={`h-full flex flex-col rounded-3xl bg-section-golden p-6 border-text-primary border-4 ${isLockedIn ? "opacity-50 pointer-events-none" : ""}`}
+      className={`min-h-0 flex flex-col rounded-3xl bg-section-golden p-3 sm:p-4 lg:p-6 border-text-primary border-4 ${isLockedIn ? "opacity-50 pointer-events-none" : ""}`}
     >
-      <div className="mb-4">
+      <div className="mb-3 lg:mb-4 max-lg:flex max-lg:items-center max-lg:justify-between">
         <h2
-          className="text-5xl font-black uppercase tracking-tight"
+          className="text-3xl lg:text-5xl font-black uppercase tracking-tight"
           style={{ fontStretch: "condensed" }}
         >
           YOUR PICKS
         </h2>
-        <div className="text-3xl font-black text-text-secondary">
+        <div className="text-xl lg:text-3xl font-black text-text-secondary">
           {selectedSongs.length}/{maxSongs}
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto space-y-3 mb-6">
+      <div className="md:flex-1 md:overflow-y-auto space-y-2 mb-3 lg:space-y-3 lg:mb-6">
         {selectedSongs.map((song, index) => (
           <SongCard
             key={song.deezerId}
@@ -73,16 +74,16 @@ export function SongContainer({
       </div>
 
       <button
-        className={`w-full py-5 rounded-pill font-black border-border-heavy text-2xl transition-all duration-200
+        className={`w-full py-3 lg:py-5 rounded-pill font-black border-border-heavy text-xl lg:text-2xl transition-all duration-200
             ${
-              isComplete
+              isComplete && !needsReplacement
                 ? "bg-section-teal text-black hover:shadow-heavy active:shadow-active active:translate-x-1 active:translate-y-1 cursor-pointer"
                 : "bg-bg-card text-text-muted cursor-not-allowed"
             }`}
         style={{
           borderWidth: "var(--border-weight-heavy)",
         }}
-        disabled={!isComplete || isLockedIn}
+        disabled={!isComplete || needsReplacement || isLockedIn || isLoading}
         onClick={onLockIn}
       >
         {isLoading ? (

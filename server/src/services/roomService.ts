@@ -5,7 +5,7 @@ import crypto from "crypto";
 import { generateToken } from "../utils/authUtils.js";
 import type { Room } from "../../generated/prisma/client.js";
 import { RoomError } from "../utils/customErrors.js";
-import { type Song } from "../routes/rooms.js";
+import type { Song } from "../schemas/songSubmission.js";
 import type { Payload } from "../utils/authUtils.js";
 import { seedSongs } from "./bracketService.js";
 import { pickRandomTheme } from "../data/themeWords.js";
@@ -29,6 +29,7 @@ async function createRoom(name: string) {
       data: {
         id: hostId,
         name: name,
+        connected: false,
         role: "player_a",
         roomId: room.id,
       },
@@ -50,11 +51,13 @@ async function createRoom(name: string) {
 
 async function joinRoom(name: string, code: string) {
   const result = await prisma.$transaction(async (tx) => {
+    // Serialize seat allocation with other joins, assignments and game start.
+    await tx.$queryRaw`SELECT "id" FROM "Room" WHERE "code" = ${code} FOR UPDATE`;
     const room = await tx.room.findUnique({
       where: { code: code },
     });
     if (!room) {
-      throw new RoomError(`Cannot find room with code: ${code}`, code, "join");
+      throw new RoomError("Room not found. Check the code and capitalization with your host.", code, "join");
     }
     if (isRoomStale(room)) {
       throw new RoomError(
@@ -64,7 +67,12 @@ async function joinRoom(name: string, code: string) {
       );
     }
     if (room.status !== "lobby") {
-      throw new RoomError(`Cannot join a room in progress.`, code, "join");
+      throw new RoomError(
+        room.status === "complete"
+          ? "This game has ended. Create a new room to play again."
+          : "This game has already started. You can only join before it starts.",
+        code, "join", 409,
+      );
     }
 
     const playerRole = await determineRole(room, tx);
@@ -72,6 +80,7 @@ async function joinRoom(name: string, code: string) {
     const user = await tx.player.create({
       data: {
         name: name,
+        connected: false,
         role: playerRole,
         roomId: room.id,
       },
@@ -151,137 +160,191 @@ async function getRoomState(code: string, user: Payload) {
 }
 
 async function setToPicking(code: string, user: Payload) {
-  const room = await prisma.room.findUnique({
-    where: { id: user?.roomId },
-    include: {
-      players: {
-        omit: { roomId: true },
+  return await prisma.$transaction(async (tx) => {
+    const lockedRooms = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Room" WHERE "id" = ${user.roomId} FOR UPDATE
+    `;
+    if (lockedRooms.length === 0) {
+      throw new RoomError(
+        `Cannot find room with id: ${user.roomId}`,
+        code,
+        "lobby",
+      );
+    }
+
+    const room = await tx.room.findUnique({
+      where: { id: user.roomId },
+      include: {
+        players: {
+          omit: { roomId: true },
+        },
       },
-    },
+    });
+    if (!room) {
+      throw new RoomError(
+        `Cannot find room with id: ${user.roomId}`,
+        code,
+        "lobby",
+      );
+    }
+    if (isRoomStale(room)) {
+      throw new RoomError("This room has expired.", code, "lobby");
+    }
+    if (room.status !== "lobby") {
+      throw new RoomError(
+        `Must be in the lobby phase to start picking`,
+        room.code,
+        "lobby",
+      );
+    }
+    if (room.code !== code) {
+      throw new RoomError(
+        `Provided code does not match user's room code: ${code}`,
+        code,
+        "lobby",
+      );
+    }
+    if (room.hostId !== user.userId) {
+      throw new RoomError("Only the host can start the game.", code, "lobby", 403);
+    }
+
+    const ready = ["player_a", "player_b", "judge"].every((role) => {
+      const seats = room.players.filter((player) => player.role === role);
+      return seats.length === 1 && seats[0]?.connected;
+    });
+    if (!ready) {
+      throw new RoomError(
+        "Connect exactly one Player A, one Player B, and one judge to start.",
+        code,
+        "lobby",
+        409,
+      );
+    }
+
+    const data: RoomUpdateInput = { status: "picking" };
+    if (room.mode === "theme") {
+      data.themeWord = pickRandomTheme();
+    }
+
+    return await tx.room.update({
+      where: { id: room.id },
+      data,
+    });
   });
-  if (!room) {
-    throw new RoomError(
-      `Cannot find room with id: ${user.roomId}`,
-      code,
-      "lobby",
-    );
-  }
-  if (room.status !== "lobby") {
-    throw new RoomError(
-      `Must be in the lobby phase to start picking`,
-      room.code,
-      "lobby",
-    );
-  }
-  if (room.code !== code) {
-    throw new RoomError(
-      `Provided code does not match user's room code: ${code}`,
-      code,
-      "lobby",
-    );
-  }
-  if (room.hostId !== user.userId) {
-    throw new RoomError(`Room hostId does not match user's ID`, code, "lobby");
-  }
-  if (room.players.length < 3) {
-    throw new RoomError(
-      `Must have at least two players & one judge to start picking`,
-      room.code,
-      "lobby",
-    );
-  }
-
-  const data: RoomUpdateInput = { status: "picking" };
-  if (room.mode === "theme") {
-    data.themeWord = pickRandomTheme();
-  }
-
-  const updatedRoom = await prisma.room.update({
-    where: { code: code },
-    data,
-  });
-
-  return updatedRoom;
 }
 
 async function submitPicks(songs: Song[], user: Payload, code: string) {
   // Zod already verified the shape & size of array for us.
-  const room = await prisma.room.findUnique({
-    where: { id: user?.roomId },
-  });
-  if (!room) {
-    throw new RoomError(
-      `Cannot find room with id: ${user.roomId}`,
-      code,
-      "picking",
-    );
-  }
-  if (room.status !== "picking") {
-    throw new RoomError(
-      `Cannot submit songs to a room outside of picking phase`,
-      room.code,
-      "picking",
-    );
-  }
-  if (room.code !== code) {
-    throw new RoomError(
-      `Provided code does not match user's room code: ${code}`,
-      code,
-      "picking",
-    );
-  }
+  return await prisma.$transaction(async (tx) => {
+    // PostgreSQL row locks serialize both players' submissions for this room.
+    // A concurrent retry cannot inspect or mutate the room until the first
+    // transaction has either committed or rolled back.
+    const lockedRooms = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Room" WHERE "id" = ${user.roomId} FOR UPDATE
+    `;
+    if (lockedRooms.length === 0) {
+      throw new RoomError(
+        `Cannot find room with id: ${user.roomId}`,
+        code,
+        "picking",
+      );
+    }
 
-  const player = await prisma.player.findUnique({
-    where: { id: user.userId },
-    include: {
-      songs: true,
-    },
-  });
-  if (!player) {
-    throw new Error(`Could not find player with id ${user.userId}`);
-  }
-  if (player.songs && player.songs.length !== 0) {
-    throw new Error("User already submitted songs.");
-  }
-  if (player.role !== "player_a" && player.role !== "player_b") {
-    throw new Error(`Only players can submit songs.`);
-  }
-
-  const createPromises = songs.map((song) =>
-    prisma.song.create({
-      data: {
-        playerId: user.userId,
-        deezerId: song.deezerId,
-        deezerRank: song.deezerRank,
-        title: song.title,
-        artist: song.artist,
-        albumArt: song.albumArt,
-        previewUrl: song.preview,
-        duration: song.duration,
-        seed: null,
-      },
-    }),
-  );
-
-  const newSongs = await prisma.$transaction(createPromises);
-  const bothPlayersReady = await checkPlayersSubmitted(user.roomId);
-
-  if (bothPlayersReady) {
-    await seedSongs(code);
-    await prisma.room.update({
-      data: {
-        status: "battling",
-      },
-      where: { id: user?.roomId },
+    const room = await tx.room.findUnique({
+      where: { id: user.roomId },
     });
-  }
+    if (!room) {
+      throw new RoomError(
+        `Cannot find room with id: ${user.roomId}`,
+        code,
+        "picking",
+      );
+    }
+    if (room.code !== code) {
+      throw new RoomError(
+        `Provided code does not match user's room code: ${code}`,
+        code,
+        "picking",
+      );
+    }
 
-  return { newSongs, bothPlayersReady };
+    const player = await tx.player.findUnique({
+      where: { id: user.userId },
+      include: { songs: true },
+    });
+    if (!player || player.roomId !== room.id) {
+      throw new Error(`Could not find player with id ${user.userId} in room`);
+    }
+    if (player.role !== "player_a" && player.role !== "player_b") {
+      throw new RoomError("Only players can submit songs.", code, "picking", 403);
+    }
+
+    // Treat a complete previous submission as a successful retry. Returning
+    // readiness for a battling room lets the route repeat the socket event if
+    // the original HTTP response or event was lost.
+    if (player.songs.length === 8) {
+      if (room.status === "picking" || room.status === "battling") {
+        return {
+          newSongs: player.songs,
+          bothPlayersReady: room.status === "battling",
+        };
+      }
+      throw new RoomError(
+        `Cannot submit songs to a room outside of picking phase`,
+        room.code,
+        "picking",
+      );
+    }
+    if (player.songs.length !== 0) {
+      throw new Error(
+        `Player has an incomplete submission (${player.songs.length}/8 songs).`,
+      );
+    }
+    if (room.status !== "picking") {
+      throw new RoomError(
+        `Cannot submit songs to a room outside of picking phase`,
+        room.code,
+        "picking",
+      );
+    }
+
+    const newSongs = await Promise.all(
+      songs.map((song) =>
+        tx.song.create({
+          data: {
+            playerId: user.userId,
+            deezerId: song.deezerId,
+            deezerRank: song.deezerRank,
+            title: song.title,
+            artist: song.artist,
+            albumArt: song.albumArt,
+            previewUrl: song.preview,
+            duration: song.duration,
+            seed: null,
+          },
+        }),
+      ),
+    );
+
+    const bothPlayersReady = await checkPlayersSubmitted(room.id, tx);
+    if (bothPlayersReady) {
+      await seedSongs(code, room.id, tx);
+      await tx.room.update({
+        data: { status: "battling" },
+        where: { id: room.id },
+      });
+    }
+
+    return { newSongs, bothPlayersReady };
+  });
 }
 
-async function checkPlayersSubmitted(roomId: string) {
+async function checkPlayersSubmitted(
+  roomId: string,
+  tx: PrismaTransactionalClient,
+) {
   // Get all players in given room, including songs.
-  const players = await prisma.player.findMany({
+  const players = await tx.player.findMany({
     where: { roomId: roomId, OR: [{ role: "player_a" }, { role: "player_b" }] },
     include: { songs: true },
   });
@@ -294,7 +357,7 @@ async function checkPlayersSubmitted(roomId: string) {
     throw new Error(`There must be 2 players before submitting.`);
   }
 
-  const allSubmitted = players.every((player) => player.songs.length > 0);
+  const allSubmitted = players.every((player) => player.songs.length === 8);
 
   return allSubmitted;
 }
@@ -302,54 +365,67 @@ async function checkPlayersSubmitted(roomId: string) {
 const VALID_ROLES = ["player_a", "player_b", "judge", "spectator"] as const;
 type ValidRole = (typeof VALID_ROLES)[number];
 
-async function changeRole(userId: string, code: string, newRole: unknown) {
-  if (
-    typeof newRole !== "string" ||
-    !VALID_ROLES.includes(newRole as ValidRole)
-  ) {
-    throw new RoomError("Invalid role.", code, "changeRole");
+async function lockHostLobby(
+  tx: PrismaTransactionalClient,
+  code: string,
+  hostId: string,
+  action: string,
+) {
+  await tx.$queryRaw`SELECT "id" FROM "Room" WHERE "code" = ${code} FOR UPDATE`;
+  const room = await tx.room.findUnique({
+    where: { code },
+    include: { players: true },
+  });
+  if (!room || isRoomStale(room)) {
+    throw new RoomError("This room is unavailable.", code, action);
+  }
+  if (room.hostId !== hostId || !room.players.some((p) => p.id === hostId)) {
+    throw new RoomError("Only the host can manage participants.", code, action, 403);
+  }
+  if (room.status !== "lobby") {
+    throw new RoomError("The roster is locked once the game has started.", code, action, 409);
+  }
+  return room;
+}
+
+async function changeRole(hostId: string, code: string, targetId: string, newRole: string) {
+  if (!VALID_ROLES.includes(newRole as ValidRole)) {
+    throw new RoomError("Invalid role.", code, "changeRole", 400);
   }
 
   await prisma.$transaction(async (tx) => {
-    const room = await tx.room.findUnique({
-      where: { code: code },
-      include: { players: true },
-    });
-    if (!room) {
-      throw new RoomError(
-        `Cannot find room with code: ${code}`,
-        code,
-        "changeRole",
-      );
+    const room = await lockHostLobby(tx, code, hostId, "changeRole");
+    const target = room.players.find((p) => p.id === targetId);
+    if (!target) {
+      throw new RoomError("Participant not found in this room.", code, "changeRole");
     }
-    if (room.status !== "lobby") {
-      throw new RoomError(
-        "Roles are locked once the game has started.",
-        code,
-        "changeRole",
-      );
-    }
+    if (target.role === newRole) return;
 
-    const me = room.players.find((p) => p.id === userId);
-    if (!me) {
-      throw new RoomError("You're not in this room.", code, "changeRole");
+    // Swap occupied seats in one transaction. Spectators share a role.
+    const occupant = room.players.find((p) => p.role === newRole && newRole !== "spectator");
+    if (occupant) {
+      await tx.player.update({
+        where: { id: occupant.id },
+        data: { role: target.role },
+      });
     }
-    if (me.role === newRole) return;
-
-    if (newRole === "player_a" || newRole === "player_b") {
-      const taken = room.players.some(
-        (p) => p.id !== userId && p.role === newRole,
-      );
-      if (taken) {
-        const label = newRole === "player_a" ? "Player A" : "Player B";
-        throw new RoomError(`${label} is already taken.`, code, "changeRole");
-      }
-    }
-
     await tx.player.update({
-      where: { id: userId },
+      where: { id: target.id },
       data: { role: newRole },
     });
+  });
+}
+
+async function removeParticipant(hostId: string, code: string, targetId: string) {
+  await prisma.$transaction(async (tx) => {
+    const room = await lockHostLobby(tx, code, hostId, "removeParticipant");
+    if (targetId === room.hostId) {
+      throw new RoomError("The host cannot be removed.", code, "removeParticipant", 403);
+    }
+    if (!room.players.some((p) => p.id === targetId)) {
+      throw new RoomError("Participant not found in this room.", code, "removeParticipant");
+    }
+    await tx.player.delete({ where: { id: targetId, roomId: room.id } });
   });
 }
 
@@ -469,6 +545,8 @@ export {
   submitPicks,
   setToPicking,
   changeRole,
+  removeParticipant,
+  isRoomStale,
   getRoomState,
   cleanupExpiredRooms,
   changeMode,

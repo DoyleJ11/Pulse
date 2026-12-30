@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BracketSlotSchema } from "../utils/bracketUtils";
 import {
   type Role,
   type Status,
@@ -87,8 +88,14 @@ const DeezerSchema = z.object({
 });
 export type DeezerSong = z.infer<typeof DeezerSchema>;
 
-async function searchSong(query: string) {
-  const response = await fetchHelper(`/api/search?q=${query}`, "GET");
+async function searchSong(query: string, token: string) {
+  const searchParams = new URLSearchParams({ q: query });
+  const response = await fetchHelper(
+    `/api/search?${searchParams.toString()}`,
+    "GET",
+    undefined,
+    token,
+  );
 
   const data = DeezerSchema.array().parse(await response);
   return data;
@@ -132,7 +139,7 @@ async function submitPicks(
 const BracketSchema = z.object({
   id: z.string(),
   roomId: z.string(),
-  state: z.array(z.unknown().nullable()),
+  state: z.array(BracketSlotSchema.nullable()).length(31),
   currentMatchup: z.number().nullable(),
 });
 
@@ -182,6 +189,19 @@ async function fetchRoomState(code: string, token: string) {
   return RoomStateSchema.parse(response);
 }
 
+class ApiError extends Error {
+  status: number;
+  sessionEnded: boolean;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    // A role-based 403 alone does not invalidate the room membership.
+    this.sessionEnded = status === 401 || code === "MEMBERSHIP_REVOKED" || code === "ROOM_EXPIRED";
+  }
+}
+
 async function fetchHelper(
   url: string,
   method: string,
@@ -209,7 +229,10 @@ async function fetchHelper(
 
   if (!response.ok) {
     const errorBody = await response.json().catch(() => null);
-    throw new Error(getApiErrorMessage(errorBody, response.status));
+    const message = errorBody?.code === "INVALID_SESSION"
+      ? "Your room session is invalid. Please join again."
+      : getApiErrorMessage(errorBody, response.status);
+    throw new ApiError(message, response.status, errorBody?.code);
   }
 
   const data = await response.json();
@@ -243,6 +266,7 @@ function getApiErrorMessage(errorBody: unknown, status: number) {
 }
 
 export {
+  ApiError,
   createRoom,
   joinRoom,
   searchSong,

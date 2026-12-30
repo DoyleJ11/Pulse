@@ -1,6 +1,6 @@
 import { Nav } from "../ui/Nav";
 import { HomeButton } from "../home/HomeButton";
-import { Check, Copy, ArrowRight, ChevronDown } from "lucide-react";
+import { Check, Copy, ArrowRight, ChevronDown, UserMinus } from "lucide-react";
 import { Pill } from "../home/Pill";
 import { useEffect, useRef, useState } from "react";
 import { useAuthStore } from "../../stores/authStore";
@@ -12,7 +12,7 @@ import { useTokenStore } from "../../stores/tokenStore";
 import { type Mode, type Role, type Status } from "../../types/sharedTypes";
 import { useToastStore } from "../../stores/toastStore";
 import { FloatingShape } from "../home/DecorativeShape";
-import { leaveCurrentRoom } from "../../utils/leaveRoom";
+import { handleSessionError, leaveCurrentRoom } from "../../utils/leaveRoom";
 
 const palette = {
   coral: "var(--color-section-coral)",
@@ -83,7 +83,7 @@ function ModeToggle({
           <button
             key={m.value}
             type="button"
-            className={`px-3 py-1.5 text-xs font-black tracking-wider uppercase transition-colors ${
+            className={`px-3 max-[360px]:px-2 py-1.5 text-xs max-[360px]:text-[11px] font-black tracking-wider uppercase transition-colors ${
               i > 0 ? "border-l-2 border-text-primary" : ""
             } ${
               isActive
@@ -104,72 +104,69 @@ function ModeToggle({
   );
 }
 
-function RoleDropdown({
-  currentRole,
-  takenPlayerSlots,
-}: {
-  currentRole: string;
-  takenPlayerSlots: Set<string>;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onClickOutside = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
-  }, [open]);
-
-  const handleSelect = (newRole: Exclude<Role, null>) => {
-    setOpen(false);
-    if (newRole === currentRole) return;
-    socket.emit("changeRole", { newRole });
-  };
+function RoleDropdown({ player }: { player: Player }) {
+  const players = useRoomStore((state) => state.players);
 
   return (
-    <div className="relative" ref={ref}>
-      <button
-        className="inline-flex items-center gap-2 border-ink rounded-full py-1 pr-2.5 pl-3 font-black text-xs tracking-wider uppercase cursor-pointer text-ink"
-        style={{ backgroundColor: roleColor(currentRole) }}
-        onClick={() => setOpen((o) => !o)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
+    <div className="relative">
+      <select
+        aria-label={`Role for ${player.name}`}
+        className="appearance-none pointer-coarse:min-h-11 border-ink rounded-full py-1 pl-3 pr-7 font-black text-xs uppercase cursor-pointer text-ink w-32"
+        style={{ backgroundColor: roleColor(player.role) }}
+        value={player.role}
+        onChange={(event) => socket.emit("changeRole", {
+          targetId: player.id,
+          newRole: event.target.value,
+        })}
       >
-        {roleLabel(currentRole)}
-        <ChevronDown
-          aria-hidden="true"
-          size={14}
-          strokeWidth={3}
-          className={`transition-[rotate] duration-200 ${open ? "rotate-180" : ""}`}
-        />
-      </button>
-      {open && (
-        <div className="absolute top-[calc(100%+6px)] right-0 bg-white border-ink rounded-[14px] shadow-small z-50 min-w-[140px] overflow-hidden">
-          {ROLE_OPTIONS.filter(
-            (option) =>
-              option.role !== currentRole && !takenPlayerSlots.has(option.role),
-          ).map((option, i) => (
-            <button
-              key={option.role}
-              className={`flex items-center gap-2.5 w-full py-2.5 px-3.5 bg-white font-black text-sm tracking-wide text-left cursor-pointer text-ink ${i !== 0 ? "border-t-[1.5px] border-t-ink/10" : ""}`}
-              onClick={() => handleSelect(option.role)}
-              role="option"
-            >
-              <span
-                className="w-3 h-3 rounded-full border-[1.5px] border-text-primary"
-                style={{ backgroundColor: roleColor(option.role) }}
-              />
-              {option.label}
-            </button>
-          ))}
-        </div>
-      )}
+        {ROLE_OPTIONS.map(({ role, label }) => {
+          const occupant = role !== "spectator" &&
+            players.find((p) => p.id !== player.id && p.role === role);
+          return (
+            <option key={role} value={role}>
+              {occupant ? `${label} · swap with ${occupant.name}` : label}
+            </option>
+          );
+        })}
+      </select>
+      <ChevronDown aria-hidden="true" size={14} strokeWidth={3}
+        className="pointer-events-none absolute top-1/2 -translate-y-1/2 right-2.5" />
     </div>
+  );
+}
+
+function RemoveParticipant({ player }: { player: Player }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={`Remove ${player.name}`}
+        title="Remove participant"
+        className="rounded-full p-2 pointer-coarse:p-3.5 cursor-pointer hover:bg-white/60 focus-visible:outline-2"
+        onClick={() => dialog.current?.showModal()}
+      >
+        <UserMinus size={18} strokeWidth={2.5} />
+      </button>
+      <dialog
+        ref={dialog}
+        aria-label={`Remove ${player.name} from this room?`}
+        className="m-auto w-[min(90vw,400px)] text-center bg-bg-cream text-ink border-ink rounded-2xl p-6 shadow-heavy backdrop:bg-black/50"
+      >
+        <h2 className="text-xl font-black [overflow-wrap:anywhere]">Remove {player.name} from this room?</h2>
+        <p className="my-4 text-sm font-semibold">They will lose their seat and need to join again.</p>
+        <form method="dialog" className="flex justify-center gap-3">
+          <button className="cursor-pointer font-black border-ink rounded-xl px-4 py-2">Cancel</button>
+          <button
+            className="cursor-pointer font-black bg-section-coral border-ink rounded-xl px-4 py-2 shadow-small"
+            onClick={() => socket.emit("removeParticipant", { targetId: player.id })}
+          >
+            Remove
+          </button>
+        </form>
+      </dialog>
+    </>
   );
 }
 
@@ -213,6 +210,7 @@ export function Lobby() {
     try {
       await startPicking(lobbyCode, token);
     } catch (error) {
+      if (handleSessionError(error, token)) return;
       addError(error, "Could not start the game. Please try again.");
     }
   };
@@ -247,33 +245,15 @@ export function Lobby() {
   const totalSeats = (Math.floor(activePlayers.length / 4) + 1) * 4;
   const emptySeatCount = totalSeats - activePlayers.length;
 
-  const playerACount = playerList.filter((p) => p.role === "player_a").length;
-  const playerBCount = playerList.filter((p) => p.role === "player_b").length;
-  const judgeCount = playerList.filter((p) => p.role === "judge").length;
+  const waitingFor = ROLE_OPTIONS.filter(({ role }) => {
+    if (role === "spectator") return false;
+    const seats = activePlayers.filter((p) => p.role === role);
+    return seats.length !== 1 || !seats[0].connected;
+  });
+  const isReady = waitingFor.length === 0;
+  const waitingMessage = waitingFor.map(({ label }) => label).join(", ");
 
-  const takenPlayerSlots = new Set<string>();
-  if (playerACount > 0) takenPlayerSlots.add("player_a");
-  if (playerBCount > 0) takenPlayerSlots.add("player_b");
-  const isReady =
-    playerList.length >= 3 &&
-    playerACount === 1 &&
-    playerBCount === 1 &&
-    judgeCount >= 1;
-
-  const waitingMessage = (() => {
-    if (isReady) return null;
-    const playersNeeded =
-      (playerACount === 0 ? 1 : 0) + (playerBCount === 0 ? 1 : 0);
-    const needsJudge = judgeCount === 0;
-    const parts: string[] = [];
-    if (playersNeeded === 1) parts.push("one more player");
-    else if (playersNeeded === 2) parts.push("2 players");
-    if (needsJudge) parts.push("a judge");
-    return parts.length > 0 ? parts.join(" and ") : null;
-  })();
-
-  const me = playerList.find((p) => p.id === userId);
-  const iAmSpectator = me?.role === "spectator";
+  const isHost = userId === hostId;
 
   const visibleSpectators = spectators.slice(0, MAX_SPECTATOR_CIRCLES);
   const spectatorNames = visibleSpectators
@@ -375,7 +355,7 @@ export function Lobby() {
                 <span className="block sm:inline font-semibold text-ink/60 sm:ml-2">
                   {isReady
                     ? "The host may start the lobby."
-                    : `Need ${waitingMessage}.`}
+                    : `Waiting for ${waitingMessage} to connect.`}
                 </span>
               </span>
             </div>
@@ -389,7 +369,6 @@ export function Lobby() {
                 player={player}
                 hostId={hostId}
                 userId={userId}
-                takenPlayerSlots={takenPlayerSlots}
               />
             ))}
             {Array.from({ length: emptySeatCount }, (_, i) => (
@@ -402,28 +381,25 @@ export function Lobby() {
               <span className="font-bold text-xs tracking-[1.5] text-ink/60 font-mono">
                 WATCHING
               </span>
-              <div className="flex">
-                {visibleSpectators.map((spectator, index) => (
-                  <SpectatorCircle
-                    key={spectator.id}
-                    index={index}
-                    initial={spectator.name[0]}
-                  />
-                ))}
-              </div>
-              <span className="text-sm font-bold">
-                <span>+</span>
-                {spectators.length}
-                <span> watching · </span>
-                {spectatorNames}
-              </span>
-              {iAmSpectator && (
-                <div className="w-full mt-2 sm:w-auto sm:ml-auto sm:mt-0">
-                  <RoleDropdown
-                    currentRole="spectator"
-                    takenPlayerSlots={takenPlayerSlots}
-                  />
-                </div>
+              {isHost ? (
+                spectators.map((player) => (
+                  <div key={player.id} className="flex flex-wrap items-center gap-2 text-sm font-bold">
+                    {player.name}{player.id === hostId && " (you)"}
+                    <RoleDropdown player={player} />
+                    {player.id !== hostId && <RemoveParticipant player={player} />}
+                  </div>
+                ))
+              ) : (
+                <>
+                  <div className="flex">
+                    {visibleSpectators.map((spectator, index) => (
+                      <SpectatorCircle key={spectator.id} index={index} initial={spectator.name[0]} />
+                    ))}
+                  </div>
+                  <span className="text-sm font-bold">
+                    {spectators.length} watching · {spectatorNames}
+                  </span>
+                </>
               )}
             </div>
           )}
@@ -452,12 +428,10 @@ function PlayerCard({
   player,
   hostId,
   userId,
-  takenPlayerSlots,
 }: {
   player: Player;
   hostId: string;
   userId: string;
-  takenPlayerSlots: Set<string>;
 }) {
   const bgColor = roleColor(player.role);
   const initial = player.name[0];
@@ -476,6 +450,7 @@ function PlayerCard({
           {initial}
         </div>
         <div className="flex flex-col items-end gap-1.5">
+          {userId === hostId && !isMe && <RemoveParticipant player={player} />}
           {hostId === player.id && (
             <span className="inline-flex items-center gap-1 py-0.5 px-2 bg-ink text-white rounded-md font-black text-[10px] tracking-widest uppercase whitespace-nowrap">
               ★ Host
@@ -488,19 +463,20 @@ function PlayerCard({
           )}
         </div>
       </div>
-      <div className="display text-[28px] leading-[1] tracking-tight">
+      <div className="display text-[28px] leading-[1] tracking-tight [overflow-wrap:anywhere]">
         {player.name}
       </div>
+      <span className="inline-flex items-center gap-1.5 text-xs font-bold">
+        <span aria-hidden="true" className={`size-2 rounded-full border border-black ${player.connected ? "bg-black" : "bg-white"}`} />
+        {player.connected ? "Connected" : "Disconnected"}
+      </span>
       <div className="flex-1"></div>
       <div className="flex items-center justify-between gap-2">
         <span className="font-bold text-xs tracking-[0.15em] text-ink/60 uppercase">
           ROLE
         </span>
-        {isMe ? (
-          <RoleDropdown
-            currentRole={player.role}
-            takenPlayerSlots={takenPlayerSlots}
-          />
+        {userId === hostId ? (
+          <RoleDropdown player={player} />
         ) : (
           <span
             className="inline-flex items-center border-ink rounded-full py-1 px-3 font-black text-xs tracking-wider uppercase text-ink"

@@ -12,7 +12,7 @@ export function ToastContainer() {
     const removeToast = useToastStore((state) => state.removeToast);
 
     return (
-        <div className="fixed top-4 left-4 z-50 flex flex-col gap-2">
+        <div role="status" className="fixed top-4 left-4 z-50 flex max-w-[min(24rem,calc(100vw-2rem))] flex-col gap-2">
             {toasts.map((toast) => (
                 <div
                     key={toast.id}
